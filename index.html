@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Bird - Full Screen Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Space+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Space Grotesk', sans-serif;
+            overflow: hidden;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        
+        .game-font {
+            font-family: 'Orbitron', monospace;
+        }
+        
+        @keyframes float {
+            0%, 100% { transform: translateY(0) scale(1); }
+            50% { transform: translateY(-20px) scale(1.05); }
+        }
+        
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.1); opacity: 0.9; }
+        }
+        
+        @keyframes slideIn {
+            from { transform: translateX(-100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        
+        @keyframes glow {
+            0%, 100% { box-shadow: 0 0 20px rgba(147, 51, 234, 0.5); }
+            50% { box-shadow: 0 0 40px rgba(147, 51, 234, 0.8); }
+        }
+        
+        .float-animation {
+            animation: float 3s ease-in-out infinite;
+        }
+        
+        .pulse-animation {
+            animation: pulse 2s ease-in-out infinite;
+        }
+        
+        .slide-in {
+            animation: slideIn 0.5s ease-out forwards;
+        }
+        
+        .glow-effect {
+            animation: glow 2s ease-in-out infinite;
+        }
+        
+        .glass-effect {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .neon-text {
+            text-shadow: 0 0 10px currentColor, 0 0 20px currentColor, 0 0 30px currentColor;
+        }
+        
+        canvas {
+            image-rendering: auto;
+            display: block;
+        }
+        
+        .gradient-border {
+            position: relative;
+            background: linear-gradient(45deg, #f093fb 0%, #f5576c 25%, #ffd700 50%, #4facfe 75%, #00f2fe 100%);
+            padding: 3px;
+            border-radius: 1rem;
+        }
+        
+        .gradient-border::before {
+            content: '';
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            right: 3px;
+            bottom: 3px;
+            background: #1a1a2e;
+            border-radius: calc(1rem - 3px);
+            z-index: -1;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        const FlappyBirdGame = () => {
+            const canvasRef = useRef(null);
+            const requestRef = useRef(null);
+            const [gameState, setGameState] = useState('menu');
+            const [score, setScore] = useState(0);
+            const [highScore, setHighScore] = useState(() => {
+                return parseInt(localStorage.getItem('flappyHighScore') || '0');
+            });
+            const [showSettings, setShowSettings] = useState(false);
+            const [soundEnabled, setSoundEnabled] = useState(true);
+            const [difficulty, setDifficulty] = useState('normal');
+            
+            const gameDataRef = useRef({
+                bird: {
+                    x: 100,
+                    y: 0,
+                    width: 40,
+                    height: 30,
+                    velocity: 0,
+                    gravity: 0.6,
+                    jumpPower: -10,
+                    rotation: 0,
+                    color: '#FFD700'
+                },
+                pipes: [],
+                particles: [],
+                clouds: [],
+                stars: [],
+                pipeTimer: 0,
+                pipeInterval: 1800,
+                pipeSpeed: 3,
+                pipeGap: 160,
+                score: 0,
+                canvas: { width: 0, height: 0 }
+            });
+
+            // Audio context for sound effects
+            const audioContextRef = useRef(null);
+
+            useEffect(() => {
+                if (typeof window !== 'undefined') {
+                    audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+                }
+            }, []);
+
+            const playSound = useCallback((frequency, duration, type = 'sine') => {
+                if (!soundEnabled || !audioContextRef.current) return;
+                
+                const oscillator = audioContextRef.current.createOscillator();
+                const gainNode = audioContextRef.current.createGain();
+                
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContextRef.current.destination);
+                
+                oscillator.frequency.value = frequency;
+                oscillator.type = type;
+                
+                gainNode.gain.setValueAtTime(0.2, audioContextRef.current.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioContextRef.current.currentTime + duration);
+                
+                oscillator.start(audioContextRef.current.currentTime);
+                oscillator.stop(audioContextRef.current.currentTime + duration);
+            }, [soundEnabled]);
+
+            const initializeGame = useCallback(() => {
+                const canvas = canvasRef.current;
+                if (!canvas) return;
+                
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                
+                const data = gameDataRef.current;
+                data.canvas.width = canvas.width;
+                data.canvas.height = canvas.height;
+                data.bird.y = canvas.height / 2;
+                
+                // Adjust game parameters based on difficulty
+                if (difficulty === 'easy') {
+                    data.pipeGap = 200;
+                    data.pipeSpeed = 2.5;
+                    data.bird.gravity = 0.5;
+                } else if (difficulty === 'hard') {
+                    data.pipeGap = 140;
+                    data.pipeSpeed = 4;
+                    data.bird.gravity = 0.7;
+                } else {
+                    data.pipeGap = 160;
+                    data.pipeSpeed = 3;
+                    data.bird.gravity = 0.6;
+                }
+                
+                // Initialize clouds
+                data.clouds = Array.from({ length: 5 }, (_, i) => ({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * (canvas.height * 0.5),
+                    width: 100 + Math.random() * 50,
+                    height: 50 + Math.random() * 30,
+                    speed: 0.5 + Math.random() * 0.5,
+                    opacity: 0.3 + Math.random() * 0.3
+                }));
+                
+                // Initialize stars for background
+                data.stars = Array.from({ length: 50 }, () => ({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    size: Math.random() * 2 + 1,
+                    twinkle: Math.random() * Math.PI * 2
+                }));
+            }, [difficulty]);
+
+            const startGame = useCallback(() => {
+                const data = gameDataRef.current;
+                data.bird.y = data.canvas.height / 2;
+                data.bird.velocity = 0;
+                data.pipes = [];
+                data.particles = [];
+                data.score = 0;
+                data.pipeTimer = 0;
+                setScore(0);
+                setGameState('playing');
+                playSound(440, 0.1, 'sine');
+                playSound(880, 0.1, 'sine');
+            }, [playSound]);
+
+            const jump = useCallback(() => {
+                if (gameState !== 'playing') return;
+                const data = gameDataRef.current;
+                data.bird.velocity = data.bird.jumpPower;
+                playSound(400, 0.1, 'square');
+                
+                // Create jump particles
+                for (let i = 0; i < 10; i++) {
+                    data.particles.push({
+                        x: data.bird.x,
+                        y: data.bird.y + data.bird.height,
+                        vx: (Math.random() - 0.5) * 5,
+                        vy: Math.random() * 3 + 2,
+                        size: Math.random() * 4 + 2,
+                        color: `hsl(${Math.random() * 60 + 30}, 100%, 50%)`,
+                        life: 1
+                    });
+                }
+            }, [gameState, playSound]);
+
+            const gameLoop = useCallback(() => {
+                const canvas = canvasRef.current;
+                if (!canvas) return;
+                
+                const ctx = canvas.getContext('2d');
+                const data = gameDataRef.current;
+                
+                // Clear canvas
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                
+                // Draw gradient background
+                const bgGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+                bgGradient.addColorStop(0, '#0f0c29');
+                bgGradient.addColorStop(0.5, '#302b63');
+                bgGradient.addColorStop(1, '#24243e');
+                ctx.fillStyle = bgGradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                // Draw stars
+                data.stars.forEach(star => {
+                    star.twinkle += 0.05;
+                    ctx.fillStyle = `rgba(255, 255, 255, ${0.5 + Math.sin(star.twinkle) * 0.5})`;
+                    ctx.beginPath();
+                    ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                
+                // Draw clouds
+                data.clouds.forEach(cloud => {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${cloud.opacity})`;
+                    ctx.beginPath();
+                    ctx.ellipse(cloud.x, cloud.y, cloud.width / 2, cloud.height / 2, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    
+                    if (gameState === 'playing') {
+                        cloud.x -= cloud.speed;
+                        if (cloud.x + cloud.width < 0) {
+                            cloud.x = canvas.width + cloud.width;
+                        }
+                    }
+                });
+                
+                // Update and draw pipes
+                if (gameState === 'playing') {
+                    data.pipeTimer += 16;
+                    if (data.pipeTimer >= data.pipeInterval) {
+                        const minHeight = 100;
+                        const maxHeight = canvas.height - data.pipeGap - 100;
+                        const topHeight = Math.random() * (maxHeight - minHeight) + minHeight;
+                        
+                        data.pipes.push({
+                            x: canvas.width,
+                            topHeight: topHeight,
+                            bottomY: topHeight + data.pipeGap,
+                            width: 80,
+                            passed: false
+                        });
+                        
+                        data.pipeTimer = 0;
+                    }
+                    
+                    data.pipes = data.pipes.filter(pipe => {
+                        pipe.x -= data.pipeSpeed;
+                        
+                        // Draw pipes with gradient
+                        const pipeGradient = ctx.createLinearGradient(pipe.x, 0, pipe.x + pipe.width, 0);
+                        pipeGradient.addColorStop(0, '#2ecc71');
+                        pipeGradient.addColorStop(0.5, '#27ae60');
+                        pipeGradient.addColorStop(1, '#229954');
+                        
+                        // Top pipe
+                        ctx.fillStyle = pipeGradient;
+                        ctx.fillRect(pipe.x, 0, pipe.width, pipe.topHeight);
+                        ctx.strokeStyle = '#1e8449';
+                        ctx.lineWidth = 3;
+                        ctx.strokeRect(pipe.x, 0, pipe.width, pipe.topHeight);
+                        
+                        // Top pipe cap
+                        ctx.fillStyle = '#1e8449';
+                        ctx.fillRect(pipe.x - 10, pipe.topHeight - 40, pipe.width + 20, 40);
+                        ctx.strokeRect(pipe.x - 10, pipe.topHeight - 40, pipe.width + 20, 40);
+                        
+                        // Bottom pipe
+                        ctx.fillStyle = pipeGradient;
+                        ctx.fillRect(pipe.x, pipe.bottomY, pipe.width, canvas.height - pipe.bottomY);
+                        ctx.strokeStyle = '#1e8449';
+                        ctx.strokeRect(pipe.x, pipe.bottomY, pipe.width, canvas.height - pipe.bottomY);
+                        
+                        // Bottom pipe cap
+                        ctx.fillStyle = '#1e8449';
+                        ctx.fillRect(pipe.x - 10, pipe.bottomY, pipe.width + 20, 40);
+                        ctx.strokeRect(pipe.x - 10, pipe.bottomY, pipe.width + 20, 40);
+                        
+                        // Check scoring
+                        if (!pipe.passed && pipe.x + pipe.width < data.bird.x) {
+                            pipe.passed = true;
+                            data.score++;
+                            setScore(data.score);
+                            playSound(800, 0.1, 'sine');
+                            setTimeout(() => playSound(1200, 0.1, 'sine'), 50);
+                            
+                            // Score particles
+                            for (let i = 0; i < 20; i++) {
+                                data.particles.push({
+                                    x: data.bird.x + data.bird.width / 2,
+                                    y: data.bird.y + data.bird.height / 2,
+                                    vx: Math.cos(i * Math.PI / 10) * 5,
+                                    vy: Math.sin(i * Math.PI / 10) * 5,
+                                    size: 5,
+                                    color: '#FFD700',
+                                    life: 1
+                                });
+                            }
+                        }
+                        
+                        // Check collision
+                        if (data.bird.x + data.bird.width > pipe.x && 
+                            data.bird.x < pipe.x + pipe.width) {
+                            if (data.bird.y < pipe.topHeight || 
+                                data.bird.y + data.bird.height > pipe.bottomY) {
+                                // Game over
+                                setGameState('gameOver');
+                                playSound(200, 0.3, 'sawtooth');
+                                
+                                // Explosion particles
+                                for (let i = 0; i < 30; i++) {
+                                    data.particles.push({
+                                        x: data.bird.x + data.bird.width / 2,
+                                        y: data.bird.y + data.bird.height / 2,
+                                        vx: (Math.random() - 0.5) * 10,
+                                        vy: (Math.random() - 0.5) * 10,
+                                        size: Math.random() * 8 + 2,
+                                        color: '#FF0000',
+                                        life: 1
+                                    });
+                                }
+                                
+                                // Update high score
+                                if (data.score > highScore) {
+                                    setHighScore(data.score);
+                                    localStorage.setItem('flappyHighScore', data.score.toString());
+                                }
+                            }
+                        }
+                        
+                        return pipe.x + pipe.width > -50;
+                    });
+                    
+                    // Update bird physics
+                    data.bird.velocity += data.bird.gravity;
+                    data.bird.y += data.bird.velocity;
+                    data.bird.rotation = Math.min(Math.max(data.bird.velocity * 3, -30), 90) * Math.PI / 180;
+                    
+                    // Check ground/ceiling collision
+                    if (data.bird.y + data.bird.height > canvas.height || data.bird.y < 0) {
+                        setGameState('gameOver');
+                        playSound(200, 0.3, 'sawtooth');
+                        
+                        if (data.score > highScore) {
+                            setHighScore(data.score);
+                            localStorage.setItem('flappyHighScore', data.score.toString());
+                        }
+                    }
+                }
+                
+                // Update and draw particles
+                data.particles = data.particles.filter(particle => {
+                    particle.x += particle.vx;
+                    particle.y += particle.vy;
+                    particle.vy += 0.3;
+                    particle.life -= 0.02;
+                    particle.size *= 0.98;
+                    
+                    ctx.save();
+                    ctx.globalAlpha = particle.life;
+                    ctx.fillStyle = particle.color;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = particle.color;
+                    ctx.beginPath();
+                    ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                    
+                    return particle.life > 0;
+                });
+                
+                // Draw bird
+                ctx.save();
+                ctx.translate(data.bird.x + data.bird.width / 2, data.bird.y + data.bird.height / 2);
+                ctx.rotate(data.bird.rotation);
+                
+                // Bird glow effect
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = data.bird.color;
+                
+                // Bird body
+                const birdGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, data.bird.width / 2);
+                birdGradient.addColorStop(0, '#FFD700');
+                birdGradient.addColorStop(1, '#FFA500');
+                ctx.fillStyle = birdGradient;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, data.bird.width / 2, data.bird.height / 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Bird eye
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(data.bird.width / 4, -data.bird.height / 4, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'black';
+                ctx.beginPath();
+                ctx.arc(data.bird.width / 4 + 1, -data.bird.height / 4, 2, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Bird beak
+                ctx.fillStyle = '#FF6347';
+                ctx.beginPath();
+                ctx.moveTo(data.bird.width / 2, 0);
+                ctx.lineTo(data.bird.width / 2 + 10, 2);
+                ctx.lineTo(data.bird.width / 2, 4);
+                ctx.closePath();
+                ctx.fill();
+                
+                // Animated wing
+                const wingFlap = Math.sin(Date.now() * 0.02) * 5;
+                ctx.fillStyle = '#FFA500';
+                ctx.beginPath();
+                ctx.ellipse(-5, wingFlap, 12, 8, -Math.PI / 6, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.restore();
+                
+                requestRef.current = requestAnimationFrame(gameLoop);
+            }, [gameState, highScore, playSound]);
+
+            useEffect(() => {
+                initializeGame();
+                const handleResize = () => initializeGame();
+                window.addEventListener('resize', handleResize);
+                
+                return () => {
+                    window.removeEventListener('resize', handleResize);
+                    if (requestRef.current) {
+                        cancelAnimationFrame(requestRef.current);
+                    }
+                };
+            }, [initializeGame]);
+
+            useEffect(() => {
+                if (gameState === 'playing') {
+                    requestRef.current = requestAnimationFrame(gameLoop);
+                } else {
+                    if (requestRef.current) {
+                        cancelAnimationFrame(requestRef.current);
+                    }
+                }
+                
+                return () => {
+                    if (requestRef.current) {
+                        cancelAnimationFrame(requestRef.current);
+                    }
+                };
+            }, [gameState, gameLoop]);
+
+            useEffect(() => {
+                const handleKeyPress = (e) => {
+                    if (e.code === 'Space') {
+                        e.preventDefault();
+                        if (gameState === 'menu') {
+                            startGame();
+                        } else if (gameState === 'playing') {
+                            jump();
+                        } else if (gameState === 'gameOver') {
+                            startGame();
+                        }
+                    }
+                    if (e.code === 'Escape') {
+                        if (gameState === 'playing') {
+                            setGameState('paused');
+                        } else if (gameState === 'paused') {
+                            setGameState('playing');
+                        }
+                    }
+                };
+                
+                window.addEventListener('keydown', handleKeyPress);
+                return () => window.removeEventListener('keydown', handleKeyPress);
+            }, [gameState, jump, startGame]);
+
+            const handleCanvasClick = () => {
+                if (gameState === 'playing') {
+                    jump();
+                }
+            };
+
+            return (
+                <div className="relative w-screen h-screen overflow-hidden bg-gray-900">
+                    <canvas
+                        ref={canvasRef}
+                        className="absolute inset-0"
+                        onClick={handleCanvasClick}
+                    />
+                    
+                    {/* HUD - Score Display */}
+                    {gameState === 'playing' && (
+                        <div className="absolute top-8 left-1/2 transform -translate-x-1/2 z-20">
+                            <div className="glass-effect px-8 py-4 rounded-2xl">
+                                <h2 className="game-font text-4xl text-white neon-text text-center">
+                                    {score}
+                                </h2>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Menu Screen */}
+                    {gameState === 'menu' && (
+                        <div className="absolute inset-0 flex items-center justify-center z-30">
+                            <div className="glass-effect p-12 rounded-3xl max-w-2xl w-full mx-8 slide-in">
+                                <h1 className="game-font text-6xl text-center mb-8 text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-600 float-animation">
+                                    FLAPPY BIRD
+                                </h1>
+                                <p className="text-center text-gray-300 mb-8 text-lg">
+                                    Navigate through the pipes and beat your high score!
+                                </p>
+                                
+                                <div className="grid grid-cols-2 gap-4 mb-8">
+                                    <div className="glass-effect p-4 rounded-xl text-center">
+                                        <p className="text-gray-400 text-sm mb-2">High Score</p>
+                                        <p className="game-font text-3xl text-yellow-400">{highScore}</p>
+                                    </div>
+                                    <div className="glass-effect p-4 rounded-xl text-center">
+                                        <p className="text-gray-400 text-sm mb-2">Difficulty</p>
+                                        <p className="game-font text-2xl text-green-400 capitalize">{difficulty}</p>
+                                    </div>
+                                </div>
+                                
+                                <div className="space-y-4">
+                                    <button
+                                        onClick={startGame}
+                                        className="w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-xl game-font text-xl hover:from-green-600 hover:to-emerald-700 transform hover:scale-105 transition-all duration-200 glow-effect"
+                                    >
+                                        START GAME
+                                    </button>
+                                    
+                                    <button
+                                        onClick={() => setShowSettings(!showSettings)}
+                                        className="w-full py-4 bg-gradient-to-r from-purple-500 to-indigo-600 text-white rounded-xl game-font text-xl hover:from-purple-600 hover:to-indigo-700 transform hover:scale-105 transition-all duration-200"
+                                    >
+                                        SETTINGS
+                                    </button>
+                                </div>
+                                
+                                {showSettings && (
+                                    <div className="mt-6 p-6 glass-effect rounded-xl slide-in">
+                                        <div className="space-y-4">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-gray-300">Sound</span>
+                                                <button
+                                                    onClick={() => setSoundEnabled(!soundEnabled)}
+                                                    className={`px-4 py-2 rounded-lg transition-colors ${
+                                                        soundEnabled 
+                                                            ? 'bg-green-500 text-white' 
+                                                            : 'bg-gray-600 text-gray-300'
+                                                    }`}
+                                                >
+                                                    {soundEnabled ? 'ON' : 'OFF'}
+                                                </button>
+                                            </div>
+                                            
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-gray-300">Difficulty</span>
+                                                <div className="flex gap-2">
+                                                    {['easy', 'normal', 'hard'].map(level => (
+                                                        <button
+                                                            key={level}
+                                                            onClick={() => setDifficulty(level)}
+                                                            className={`px-3 py-2 rounded-lg capitalize transition-colors ${
+                                                                difficulty === level
+                                                                    ? 'bg-blue-500 text-white'
+                                                                    : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                                                            }`}
+                                                        >
+                                                            {level}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                                
+                                <div className="mt-8 text-center text-gray-400 text-sm">
+                                    <p>Press SPACE or Click to fly</p>
+                                    <p className="mt-2">Press ESC to pause during game</p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Pause Screen */}
+                    {gameState === 'paused' && (
+                        <div className="absolute inset-0 flex items-center justify-center z-30 bg-black bg-opacity-50">
+                            <div className="glass-effect p-12 rounded-3xl">
+                                <h2 className="game-font text-5xl text-center mb-8 text-yellow-400">
+                                    PAUSED
+                                </h2>
+                                <button
+                                    onClick={() => setGameState('playing')}
+                                    className="w-full py-4 bg-gradient-to-r from-blue-500 to-cyan-600 text-white rounded-xl game-font text-xl hover:from-blue-600 hover:to-cyan-700 transform hover:scale-105 transition-all duration-200"
+                                >
+                                    RESUME
+                                </button>
+                                <button
+                                    onClick={() => setGameState('menu')}
+                                    className="w-full mt-4 py-4 bg-gradient-to-r from-red-500 to-pink-600 text-white rounded-xl game-font text-xl hover:from-red-600 hover:to-pink-700 transform hover:scale-105 transition-all duration-200"
+                                >
+                                    QUIT TO MENU
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Game Over Screen */}
+                    {gameState === 'gameOver' && (
+                        <div className="absolute inset-0 flex items-center justify-center z-30">
+                            <div className="glass-effect p-12 rounded-3xl max-w-2xl w-full mx-8 slide-in">
+                                <h2 className="game-font text-5xl text-center mb-8 text-red-500 neon-text">
+                                    GAME OVER
+                                </h2>
+                                
+                                <div className="grid grid-cols-2 gap-4 mb-8">
+                                    <div className="glass-effect p-6 rounded-xl text-center">
+                                        <p className="text-gray-400 text-sm mb-2">Score</p>
+                                        <p className="game-font text-4xl text-white">{score}</p>
+                                    </div>
+                                    <div className="glass-effect p-6 rounded-xl text-center">
+                                        <p className="text-gray-400 text-sm mb-2">Best</p>
+                                        <p className="game-font text-4xl text-yellow-400">
+                                            {highScore}
+                                        </p>
+                                        {score === highScore && score > 0 && (
+                                            <p className="text-xs text-green-400 mt-2 pulse-animation">NEW RECORD!</p>
+                                        )}
+                                    </div>
+                                </div>
+                                
+                                <div className="space-y-4">
+                                    <button
+                                        onClick={startGame}
+                                        className="w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-xl game-font text-xl hover:from-green-600 hover:to-emerald-700 transform hover:scale-105 transition-all duration-200 glow-effect"
+                                    >
+                                        TRY AGAIN
+                                    </button>
+                                    
+                                    <button
+                                        onClick={() => setGameState('menu')}
+                                        className="w-full py-4 bg-gradient-to-r from-gray-600 to-gray-700 text-white rounded-xl game-font text-xl hover:from-gray-700 hover:to-gray-800 transform hover:scale-105 transition-all duration-200"
+                                    >
+                                        MAIN MENU
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        ReactDOM.render(<FlappyBirdGame />, document.getElementById('root'));
+    </script>
+</body>
+</html>
